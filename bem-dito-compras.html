@@ -5983,6 +5983,97 @@ function receiptRenderSummary(){
  e('receiptList').innerHTML=rows.map(function(r){var d=r.data;return '<article class="card receiptSaved"><div class="cardTop"><div><strong>'+clean(d.merchant)+'</strong><p class="meta">'+clean(d.date.split('-').reverse().join('/'))+' · '+(d.items||[]).length+' produto(s) · '+Number(d.photoCount||0)+' foto(s)</p></div><strong class="price">'+money(d.total)+'</strong></div>'+(query?'<p class="meta">'+r.matched.map(function(i){return clean(i.name)+' — '+clean(i.qty+' '+i.unit)+' — '+money(i.total)}).join('<br>')+'</p>':'')+'<button class="btn secondary" type="button" data-receipt-open="'+clean(r.id)+'">Ver fotos / editar notinha</button></article>'}).join('');
 }
 function receiptExport(){var rows=[['Data','Estabelecimento','Produto','Nome na nota','Quantidade','Unidade','Preço unitário','Desconto do produto','Total do produto','Ajuste da nota','Total da nota']];receiptFiltered().forEach(function(r){r.matched.forEach(function(i){rows.push([r.data.date,r.data.merchant,i.name,i.originalName||i.name,i.qty,i.unit,i.price,i.discount||0,i.total,r.data.adjustment,r.data.total])})});var csv='\ufeff'+rows.map(function(row){return row.map(function(v){var s=String(v==null?'':v);if(/^[=+@\-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}).join(';')}).join('\r\n');var url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='notinhas-'+e('receiptFrom').value+'-'+e('receiptTo').value+'.csv';a.click();setTimeout(function(){URL.revokeObjectURL(url)},1000)}
+function receiptQrInfo(value){
+ const url=new URL(value.trim());
+ if(url.origin!=='https://portalsped.fazenda.mg.gov.br'||url.pathname!=='/portalnfce/sistema/qrcode.xhtml'||url.username||url.password)return null;
+ const parts=decodeURIComponent(url.search.slice(3)).split('|');
+ const key=parts[0];
+ if(!url.search.startsWith('?p=')||!/^31\d{18}65\d{22}$/.test(key)||parts[2]!=='1'||!['2','3'].includes(parts[1]))return null;
+ let sum=0;
+ for(let i=42;i>=0;i--)sum+=Number(key[i])*(2+(42-i)%8);
+ if((11-sum%11)%11%10!==Number(key[43]))return null;
+ const offline=key[34]==='9';
+ const total=offline&&/^\d+\.\d{2}$/.test(parts[4])?parts[4]:'';
+ const date=offline&&/^\d{2}$/.test(parts[3])?'20'+key.slice(2,4)+'-'+key.slice(4,6)+'-'+parts[3]:'';
+ return {url:url.href,key,total,date};
+}
+function parseMgPortal(text,info){
+ const lines=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const cnpj=lines.findIndex(line=>/^CNPJ\s*:/i.test(line));
+ const merchant=cnpj>0?lines[cnpj-1]:'';
+ const issuer=cnpj>=0?lines[cnpj].split(/inscri/i)[0].replace(/\D/g,''):'';
+ if(issuer&&issuer!==info.key.slice(6,20))throw Error('O estabelecimento difere do QR Code. Confira a nota.');
+ const rows=lines.join('\n').split(/\(C[oó]digo:\s*[^)]+\)/i);
+ const items=[];
+ for(let index=1;index<rows.length;index++){
+  const name=rows[index-1].trim().split('\n').pop().trim();
+  const match=rows[index].match(/^\s*Qtde total de [ií]tens:\s*([\d.,]+)\s+UN:\s*(\S+)\s+Valor total R\$:\s*(?:R\$\s*)?([\d.,]+)/i);
+  if(!match||!name)throw Error('Copie a consulta completa, incluindo todas as colunas.');
+  const qty=receiptNumber(match[1]),total=receiptNumber(match[3]);
+  if(!(qty>0)||!(total>=0))throw Error('Confira quantidade e valor.');
+  const item=receiptNewItem(name,qty,total/qty,match[2]);
+  item.total=total;
+  items.push(item);
+ }
+ const footer=rows.at(-1).match(/Qtde total de [ií]tens\s+(\d+)\s+Valor total R\$\s+([\d.,]+)\s+Valor pago R\$\s+([\d.,]+)/i);
+ if(!items.length||!footer||items.length!==Number(footer[1]))throw Error('Copie desde o nome da loja até o valor pago, incluindo todos os itens.');
+ const gross=receiptNumber(footer[2]),paid=receiptNumber(footer[3]);
+ if(!(paid>=0)||receiptRound(items.reduce((sum,item)=>sum+item.total,0))!==gross||info.total&&paid!==Number(info.total))throw Error('Os totais não conferem. Verifique se copiou a nota correta.');
+ return {merchant,items,paid,adjustment:receiptRound(paid-gross)};
+}
+function receiptQrSetup(){
+ if(receiptEditor.id)return;
+ const panel=document.createElement('details');
+ panel.className='receiptDictation';
+ panel.innerHTML='<summary>Ler QR Code da NFC-e de MG</summary><button type="button" class="btn secondary" id="qrScan">Fotografar QR Code</button><input type="file" accept="image/*" capture="environment" hidden id="qrPhoto"><textarea rows="2" id="qrUrl" aria-label="Link do QR Code" placeholder="Ou cole o link lido pela câmera"></textarea><button type="button" class="btn secondary" id="qrCheck">Conferir link</button><p role="status" id="qrStatus"></p><div hidden id="qrResult"><a target="_blank" rel="noopener noreferrer" class="btn primary" id="qrPortal">Consultar na Fazenda</a><p>Após a verificação, copie desde o nome da loja até o valor pago e cole abaixo. Confira os descontos antes de salvar.</p><textarea rows="4" id="qrItems" aria-label="Produtos da consulta"></textarea><button type="button" class="btn secondary" id="qrImport">Organizar itens</button></div>';
+ e('receiptCameraButton').parentElement.before(panel);
+ const status=e('qrStatus'),result=e('qrResult'),input=e('qrUrl'),photo=e('qrPhoto');
+ let info;
+ function check(){
+  result.hidden=true;
+  try{info=receiptQrInfo(input.value)}catch{info=null}
+  if(!info){status.textContent='Use o link oficial da NFC-e de MG lido pela câmera.';return}
+  e('qrPortal').href=info.url;
+  status.textContent='Nota com chave final '+info.key.slice(-4)+(info.total?' · R$ '+info.total.replace('.',','):'')+'.';
+  result.hidden=false;
+ }
+ input.oninput=()=>{result.hidden=true;info=null};
+ e('qrCheck').onclick=check;
+ const scan=e('qrScan');
+ scan.onclick=()=>photo.click();
+ photo.onchange=async()=>{
+  const file=photo.files[0];if(!file)return;
+  photo.value='';scan.disabled=true;result.hidden=true;input.value='';input.disabled=true;
+  status.textContent='Lendo QR Code…';
+  let bitmap;
+  try{
+   bitmap=await createImageBitmap(file);
+   const codes=await new BarcodeDetector({formats:['qr_code']}).detect(bitmap);
+   if(!panel.isConnected)return;
+   if(codes.length!==1)throw new Error();
+   input.value=codes[0].rawValue;check();
+  }catch{status.textContent='Use a câmera do celular para ler o QR Code e cole o link aqui.'}
+  finally{bitmap?.close();scan.disabled=false;input.disabled=false}
+ };
+ if(!window.BarcodeDetector||!window.createImageBitmap){scan.hidden=true;scan.style.display='none';status.textContent='Leia o QR Code com a câmera do celular e cole o link aqui.'}
+ e('qrImport').onclick=()=>{
+  const text=e('qrItems').value.trim();
+  if(!info||!text||receiptBusy)return;
+  let parsed;
+  try{parsed=parseMgPortal(text,info)}catch(err){status.textContent=err.message;return}
+  if(receiptDirty&&!confirm('Substituir os itens e valores pelos dados da consulta?'))return;
+  receiptEditor.data.items=parsed.items;
+  receiptEditor.data.merchantOriginal=parsed.merchant;
+  e('receiptMerchant').value=parsed.merchant;
+  e('receiptRawText').value='';
+  e('receiptAdjustment').value=String(parsed.adjustment).replace('.',',');
+  e('receiptExpectedTotal').value=String(parsed.paid).replace('.',',');
+  e('receiptPurchaseDate').value=info.date||'';
+  receiptChanged();receiptRenderItems();
+  receiptEditorStatus(parsed.items.length+' itens importados. Confira data, loja e ajuste geral de '+money(parsed.adjustment)+'.');
+  receiptTotals();panel.open=false;
+ };
+}
 function receiptOpen(id){
  if(receiptBusy)return;
  if(id){receiptMessage('Abrindo notinha...');receiptRpc('get',{p_id:id}).then(function(r){receiptEditor={id:r.id,version:r.version,data:r.data};receiptShowEditor()}).catch(function(err){receiptMessage(err.message,true)});return}
@@ -6000,7 +6091,7 @@ function receiptShowEditor(){
  ['receiptMerchant','receiptPurchaseDate','receiptAdjustment','receiptExpectedTotal','receiptRawText'].forEach(function(id){e(id).oninput=function(){receiptChanged();receiptTotals()}});
  e('receiptItems').oninput=receiptItemInput;e('receiptItems').onclick=function(ev){var suggestion=ev.target.closest('[data-receipt-suggestion]');if(suggestion){var item=receiptEditor.data.items[Number(suggestion.dataset.receiptSuggestion)];item.originalName=item.originalName||item.name;item.name=item.suggestedName;delete item.suggestedName;receiptChanged();receiptRenderItems();return}var b=ev.target.closest('[data-receipt-remove-item]');if(b){receiptEditor.data.items.splice(Number(b.dataset.receiptRemoveItem),1);receiptChanged();receiptRenderItems()}};
  e('receiptPhotos').onclick=function(ev){var view=ev.target.closest('[data-receipt-view]');if(view){receiptViewPhoto(Number(view.dataset.receiptView));return}if(receiptBusy)return;var b=ev.target.closest('[data-receipt-remove-photo]');if(b){receiptEditor.data.photos.splice(Number(b.dataset.receiptRemovePhoto),1);receiptChanged();receiptRenderPhotos()}};
- receiptRenderPhotos();receiptRenderItems();receiptGuideSetup();if(!e('bdGuide'))e('receiptMerchant').focus();
+ receiptRenderPhotos();receiptRenderItems();receiptQrSetup();receiptGuideSetup();if(!e('bdGuide'))e('receiptMerchant').focus();
 }
 function receiptChanged(){receiptDirty=true;if(e('receiptReviewed'))e('receiptReviewed').checked=false}
 function receiptViewPhoto(index){var photo=receiptEditor&&receiptEditor.data.photos[index];if(!photo)return;var viewer=document.createElement('section');viewer.className='receiptPhotoViewer';viewer.setAttribute('role','dialog');viewer.setAttribute('aria-label','Foto da notinha ampliada');var close=document.createElement('button');close.className='btn secondary';close.textContent='Fechar foto';close.type='button';close.onclick=function(){viewer.remove()};var img=document.createElement('img');img.src=photo;img.alt='Foto '+(index+1)+' da notinha';viewer.appendChild(close);viewer.appendChild(img);document.body.appendChild(viewer);close.focus()}
