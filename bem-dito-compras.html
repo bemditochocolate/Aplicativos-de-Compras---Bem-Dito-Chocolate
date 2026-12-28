@@ -6474,6 +6474,12 @@ if ("serviceWorker" in navigator) {
 }
 try { localStorage.removeItem("bdReminderUser"); } catch (error) {}
 </script>
+<style id="collaboratorEntryLayout">
+/* Mantém o envio depois dos produtos, sem sobrepor as sugestões de busca. */
+.collabCleanMode #collab .collabSendButton{position:static;box-shadow:none}
+/* Libera espaço enquanto o colaborador preenche ou seleciona os itens. */
+body.collabNavMode:has(#collab.on:focus-within) .collabBottomBar{display:none}
+</style>
 <style id="adminRoleTheme">
 body.adminTheme{--bg:#f7f3fc;--surface:#fffaff;--soft:#eee5f7;--text:#271b35;--muted:#70617e;--line:#dacbe8;--primary:#713caf;--on:#fff}
 body.adminTheme.dark{--bg:#191320;--surface:#241b2e;--soft:#342540;--text:#f5edf9;--muted:#c9b7d8;--line:#51405f;--primary:#d4b0ff;--on:#301447}
