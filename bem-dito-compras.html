@@ -5687,6 +5687,7 @@ function syncLogoutButton(){
 function configureRole(){
   syncLogoutButton();syncRefreshButton();
   var isAdmin=cloudUser&&cloudUser.role==='admin';
+  document.body.classList.toggle('adminTheme',!!isAdmin);
   state.admin=!!isAdmin;
   ['tabMaster','tabAdmin'].forEach(function(id){var node=document.getElementById(id);if(node)node.classList.toggle('hide',!isAdmin)});
   var tabs=document.querySelector('.tabs');if(tabs)tabs.style.gridTemplateColumns=isAdmin?'repeat(3,1fr)':'1fr';
@@ -5710,7 +5711,7 @@ function logout(){
   cloudCredentials=null;cloudUser=null;cloudReady=false;cloudVersion=0;cloudBase={};lastSharedJson='';
   var pin=document.getElementById('cloudPin');if(pin)pin.value='';
   syncLogoutButton();syncRefreshButton();
-  document.body.classList.remove('staffHeader');
+  document.body.classList.remove('staffHeader','adminTheme');
   showLogin('Você saiu do aplicativo.');
 }
 function poll(){
@@ -6478,6 +6479,12 @@ try { localStorage.removeItem("bdReminderUser"); } catch (error) {}
 .collabCleanMode #collab .collabSendButton{position:static;box-shadow:none}
 /* Libera espaço enquanto o colaborador preenche ou seleciona os itens. */
 body.collabNavMode:has(#collab.on:focus-within) .collabBottomBar{display:none}
+</style>
+<style id="adminRoleTheme">
+body.adminTheme{--bg:#f7f3fc;--surface:#fffaff;--soft:#eee5f7;--text:#271b35;--muted:#70617e;--line:#dacbe8;--primary:#713caf;--on:#fff}
+body.adminTheme.dark{--bg:#191320;--surface:#241b2e;--soft:#342540;--text:#f5edf9;--muted:#c9b7d8;--line:#51405f;--primary:#d4b0ff;--on:#301447}
+body.adminTheme .top{background:linear-gradient(180deg,var(--soft),var(--surface))}
+body.adminTheme .field input:focus,body.adminTheme .field select:focus,body.adminTheme .field textarea:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 20%,transparent)}
 </style>
 </body>
 </html>
